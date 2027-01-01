@@ -81,7 +81,7 @@ function FaceClean() {
   const scrollTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(scrollTimer.current), []);
   const [compare, setCompare] = useState(50);
-  const [quantity, setQuantity] = useState("1");
+  const [quantity, setQuantity] = useState("");
   const pairs = Number(quantity);
   const validPairs = Number.isInteger(pairs) && pairs >= 1 && pairs <= 100;
   const [stored, setStored] = useState(true);
@@ -110,7 +110,10 @@ function FaceClean() {
   const gallery = settings.gallery_images.length
     ? settings.gallery_images
     : defaultPhotos.gallery_images;
-  const totals = selected ? totalRange(selected, pairs) : { min: 0, max: 0 };
+  const monthly = selected?.id === "mensuel" || selected?.id === "reparations";
+  const amount = selected && (quantity === "" || validPairs)
+    ? totalRange(selected, quantity === "" ? 1 : pairs).max
+    : null;
   const submit = useServerFn(createOrder);
   const mutation = useMutation({
     mutationFn: preview ? sampleQuote : submit,
@@ -127,6 +130,7 @@ function FaceClean() {
   }, [created]);
   const choose = (id: string, goToForm = false) => {
     setChoice(id);
+    if (goToForm) setQuantity("");
     setOrder(null);
     setError("");
     setRequestId(crypto.randomUUID());
@@ -548,6 +552,7 @@ function FaceClean() {
                     className="text-button"
                     onClick={() => {
                       setOrder(null);
+                      setQuantity("");
                       setError("");
                       setRequestId(crypto.randomUUID());
                     }}
@@ -610,9 +615,11 @@ function FaceClean() {
                       />
                     </div>
                     <div>
-                      <label htmlFor="montant">Montant du devis</label>
+                      <label htmlFor="montant">
+                        {quantity === "" ? (monthly ? "Prix par mois" : "Prix par paire") : "Montant du devis"}
+                      </label>
                       <output id="montant" className="indicative-price" aria-live="polite">
-                        {validPairs ? money(totals.max) + " FCFA" : "—"}
+                        {amount !== null ? money(amount) + " FCFA" : "—"}
                       </output>
                     </div>
                   </div>
