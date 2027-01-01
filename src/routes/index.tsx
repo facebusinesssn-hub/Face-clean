@@ -684,7 +684,7 @@ function FaceClean() {
                     disabled={!ready || mutation.isPending}
                     type="submit"
                   >
-                    {mutation.isPending ? "Préparation de ton devis…" : "Générer mon devis"}{" "}
+                    {mutation.isPending ? "Préparation de ton devis…" : "Passer ma commande"}{" "}
                     <ArrowUpRight size={20} />
                   </button>
                   <small className="form-disclaimer">
