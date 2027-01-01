@@ -1,85 +1,169 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import type { Order } from "./clean";
-import { priceRange } from "./clean";
+import { priceRange, type Order } from "./clean";
+
+declare const __FACE_CLEAN_PNG__: string;
+const ink = rgb(0.065, 0.065, 0.065),
+  orange = rgb(254 / 255, 160 / 255, 26 / 255);
+const grey = rgb(0.36, 0.35, 0.33),
+  milk = rgb(0.969, 0.965, 0.95),
+  white = rgb(1, 1, 1);
+const clean = (s: string) =>
+  s
+    .normalize("NFC")
+    .replace(/[\s\u00a0]+/gu, " ")
+    .replace(/[^\x20-\x7e\xa1-\xffŒœ–—’‘…]/gu, "?")
+    .trim();
+
 export async function invoiceBlob(o: Order, logo: string) {
   const pdf = await PDFDocument.create();
-  // Keep the attached PDF identical across retries of the same quote.
-  pdf.setCreationDate(new Date(o.created_at));
-  pdf.setModificationDate(new Date(o.created_at));
-  const page = pdf.addPage([595, 842]);
+  const date = new Date(o.created_at);
+  pdf.setCreationDate(date);
+  pdf.setModificationDate(date);
+  pdf.setTitle("Face Clean · Devis " + o.id);
+  pdf.setAuthor("Face Clean");
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const dark = rgb(0.08, 0.08, 0.07),
-    yellow = rgb(0.98, 0.84, 0.05);
-  page.drawRectangle({ x: 0, y: 720, width: 595, height: 122, color: dark });
-  if (logo) {
+  let mark = await pdf.embedPng(__FACE_CLEAN_PNG__);
+  if (logo && typeof window !== "undefined") {
     try {
       const bytes = await fetch(logo).then((r) => r.arrayBuffer());
-      const image = logo.toLowerCase().includes(".png")
-        ? await pdf.embedPng(bytes)
-        : await pdf.embedJpg(bytes);
-      const size = image.scaleToFit(100, 100);
-      page.drawRectangle({ x: 32, y: 731, width: 100, height: 100, color: rgb(1, 1, 1) });
-      page.drawImage(image, {
-        x: 32 + (100 - size.width) / 2,
-        y: 731 + (100 - size.height) / 2,
-        ...size,
-      });
+      mark =
+        new Uint8Array(bytes)[0] === 137 ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
     } catch {
-      /* Wordmark remains visible if image cannot be embedded. */
+      /* Keep the bundled logo for unavailable or unsupported images. */
     }
   }
-  const text = (t: string, x: number, y: number, size = 11, strong = false, color = dark) =>
-    page.drawText(
-      t.replace(/[\u202f\u00a0]/g, " ").replace(/[^\u0020-\u00ff\u2013\u2014\u2018\u2019]/g, "?"),
-      { x, y, size, font: strong ? bold : regular, color },
-    );
-  text("FACE CLEAN", logo ? 145 : 42, 782, 26, true, yellow);
-  text("Dakar, Sénégal", logo ? 145 : 42, 758, 11, false, rgb(1, 1, 1));
-  text(`${o.status==="test" ? "TEST" : "FACTURE"} / DEVIS N° ${o.id}`, 42, 673, 20, true);
-  text(new Date(o.created_at).toLocaleDateString("fr-FR"), 42, 650);
-  const wrap = (value: string, y: number) => {
-    const words = value.replace(/[^\u0020-\u007e\u00a0-\u00ff\u2013\u2014\u2018\u2019]/gu, " ").replace(/[\r\n]+/g, " ").split(" ");
+  let page = pdf.addPage([595, 842]);
+  function box(x: number, y: number, width: number, height: number, color = ink) {
+    page.drawRectangle({ x, y: 842 - y - height, width, height, color });
+  }
+  function label(
+    s: string,
+    x: number,
+    y: number,
+    size = 12,
+    strong = false,
+    color = ink,
+    right = false,
+  ) {
+    const font = strong ? bold : regular;
+    const text = clean(s);
+    page.drawText(text, {
+      x: right ? x - font.widthOfTextAtSize(text, size) : x,
+      y: 842 - y,
+      font,
+      size,
+      color,
+    });
+  }
+  function lines(value: string, width: number, size: number, strong = false) {
+    const font = strong ? bold : regular;
+    const out: string[] = [];
     let line = "";
-    for (const word of words) {
-      if (regular.widthOfTextAtSize(`${line} ${word}`, 11) > 490) {
-        text(line, 42, y);
-        y -= 17;
-        line = word;
-      } else line += `${line ? " " : ""}${word}`;
+    for (const word of clean(value).split(" ")) {
+      if (line && font.widthOfTextAtSize(line + " " + word, size) > width) {
+        out.push(line);
+        line = "";
+      }
+      if (line) line += " ";
+      for (const ch of word) {
+        if (font.widthOfTextAtSize(line + ch, size) > width) {
+          out.push(line);
+          line = "";
+        }
+        line += ch;
+      }
     }
-    if (line) {
-      text(line, 42, y);
-      y -= 17;
-    }
-    return y;
-  };
-  let y = 605;
-  for (const v of [
-    `Client : ${o.customer_name}`,
-    `WhatsApp : ${o.phone}`,
-    `Adresse : ${o.address}`,
-    `Marque / modèle : ${o.model || "Non précisé"}`,
-  ]) {
-    y = wrap(v, y) - 10;
+    return [...out, line];
   }
-  page.drawLine({
-    start: { x: 42, y: y - 8 },
-    end: { x: 553, y: y - 8 },
-    thickness: 1,
-    color: rgb(0.85, 0.85, 0.85),
-  });
-  y -= 42;
-  y = wrap(`Formule : ${o.plan_name}`, y) - 12;
-  text(`Nombre de paires : ${o.pairs}`, 42, y);
-  y -= 55;
-  page.drawRectangle({ x: 42, y: y - 15, width: 511, height: 55, color: yellow });
-  text(`TOTAL INDICATIF : ${priceRange(o.min_total, o.max_total)}`, 56, y + 7, 16, true);
-  y -= 55;
-  text("Le prix final dépend de la paire et de son état.", 42, y, 10);
-  if (o.note) y = wrap(`Note : ${o.note.slice(0, 350)}`, y - 32);
-  text("facebusiness.sn@gmail.com", 42, 75);
-  text("Face Clean — Un service Face Business", 42, 55, 10);
+  const ref = String(o.id).padStart(5, "0");
+  function frame() {
+    box(0, 0, 595, 7, orange);
+    const size = mark.scaleToFit(173, 58);
+    page.drawImage(mark, { x: 40, y: 771 - size.height / 2, ...size });
+    label(o.status === "test" ? "DEVIS TEST" : "DEVIS", 553, 69, 30, true, ink, true);
+    label(
+      "N° " + ref + "   /   " + date.toLocaleDateString("fr-FR", { timeZone: "Africa/Dakar" }),
+      553,
+      92,
+      11,
+      true,
+      grey,
+      true,
+    );
+    box(42, 128, 511, 1, ink);
+    box(42, 777, 511, 1, ink);
+    box(42, 799, 9, 9, orange);
+    label("FACE CLEAN   /   DAKAR", 59, 807, 10, true);
+    label("facebusiness.sn@gmail.com", 553, 807, 11, false, ink, true);
+  }
+  frame();
+  let y = 164;
+  function space(h: number) {
+    if (y + h <= 754) return;
+    page = pdf.addPage([595, 842]);
+    frame();
+    y = 164;
+  }
+  function paragraph(value: string, width: number, size = 12, strong = false, x = 42) {
+    for (const line of lines(value, width, size, strong)) {
+      space(size + 6);
+      label(line, x, y, size, strong);
+      y += size + 6;
+    }
+  }
+  label("CLIENT", 42, y, 10, true, grey);
+  label("TÉLÉPHONE / WHATSAPP", 553, y, 10, true, grey, true);
+  label(o.phone, 553, y + 25, 13, true, ink, true);
+  y += 25;
+  paragraph(o.customer_name, 302, 16, true);
+  y += 10;
+  label("ADRESSE DE COLLECTE", 42, y, 10, true, grey);
+  y += 21;
+  paragraph(o.address, 500);
+  y += 25;
+  const planLines = lines(o.plan_name, 244, 14, true);
+  const amount = priceRange(o.min_total, o.max_total);
+  const row = Math.max(68, 32 + planLines.length * 20);
+  space(row + 134);
+  box(42, y, 511, 36);
+  label("FORFAIT", 58, y + 23, 10, true, white);
+  label("PAIRES", 355, y + 23, 10, true, white, true);
+  label("MONTANT", 536, y + 23, 10, true, white, true);
+  y += 36;
+  box(42, y, 511, row, milk);
+  planLines.forEach((s, i) =>
+    label(s, 58, y + row / 2 + 5 + (i - (planLines.length - 1) / 2) * 20, 14, true),
+  );
+  label(String(o.pairs), 355, y + row / 2 + 5, 14, true, ink, true);
+  label(amount, 536, y + row / 2 + 5, amount.length > 19 ? 9 : 12, true, ink, true);
+  y += row;
+  box(42, y, 511, 72, orange);
+  label("TOTAL INDICATIF", 58, y + 41, 13, true);
+  label(
+    amount,
+    536,
+    y + 44,
+    Math.min(26, 300 / bold.widthOfTextAtSize(clean(amount), 1)),
+    true,
+    ink,
+    true,
+  );
+  y += 94;
+  label("Le prix final dépend de la paire et de son état.", 42, y, 11, false, grey);
+  y += 48;
+  for (const [title, value] of [
+    ["MARQUE / MODÈLE", o.model],
+    ["NOTE DU CLIENT", o.note],
+  ] as const) {
+    if (!value?.trim()) continue;
+    space(42);
+    box(42, y - 9, 4, 10, orange);
+    label(title, 54, y, 10, true, grey);
+    y += 23;
+    paragraph(value, 495);
+    y += 20;
+  }
   const bytes = await pdf.save();
   return new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
 }

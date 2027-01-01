@@ -69,3 +69,10 @@ it("retries a timeout with the same payload and key", async () => {
   for (const [, req] of send.mock.calls)
     expect(req.headers["Idempotency-Key"]).toBe("faceclean/quote/17");
 });
+it("embeds the logo in the attachment without a remote logo URL", async () => {
+  expect(await deliverQuote(order, true)).toBe("accepted");
+  const msg = JSON.parse(send.mock.calls[0]![1].body);
+  const pdf = Buffer.from(msg.attachments[0].content, "base64");
+  expect(pdf.toString("latin1")).toContain("/Subtype /Image");
+  expect(send).toHaveBeenCalledTimes(1);
+});

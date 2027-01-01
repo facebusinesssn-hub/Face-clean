@@ -133,7 +133,7 @@ function FaceClean() {
       setNavActive("devis");
       scrollTimer.current = window.setTimeout(() => {
         document
-          .getElementById("devis")
+          .querySelector("#devis .quote-card")
           ?.scrollIntoView({
             block: "start",
             behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -583,6 +583,7 @@ function FaceClean() {
                   <label htmlFor="formule">Ta formule</label>
                   <select
                     id="formule"
+                    data-picked={choice === selected?.id}
                     value={selected?.id ?? ""}
                     onChange={(e) => choose(e.currentTarget.value)}
                   >
