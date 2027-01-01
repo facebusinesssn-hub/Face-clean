@@ -1,0 +1,13 @@
+# Face Clean
+- [x] Site public, photos, comparateur et formules.
+- [x] Devis persistants et PDF téléchargeables ; lien WhatsApp détaillé au numéro confirmé.
+- [x] Administration : tarifs, médias privés, commandes, statuts et boutique ; accès client anonyme bloqué.
+- [x] Tests du devis et du PDF, contrôle visuel ordinateur et téléphone.
+- [ ] Logo officiel reçu : affichage sur le site, icône et PDF ; vérification en cours.
+- [x] Accueil : carrousel de photos confirmé.
+- [ ] Compte administrateur facebusiness.sn@gmail.com : compte absent ; création sécurisée par le propriétaire requise avant attribution du rôle et vérification connectée.
+- [x] Préparation des champs de suivi privé : compte client, étapes et dates prévues/réelles.
+- [ ] Historique client privé et affichage du suivi : interrompus faute de crédits ; choix du mode d’accès et délais à confirmer.
+- [ ] Avancement des étapes et réglage des dates dans l’administration : interrompus faute de crédits ; non testés.
+- [ ] Retirer le lien administrateur du bas de page, ajouter un code préalable sans remplacer la connexion sécurisée : interrompus faute de crédits.
+- [ ] Logo sans fond, tailles téléphone/tablette/ordinateur et harmonie orange/jaune : interrompus faute de crédits.

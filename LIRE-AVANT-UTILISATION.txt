@@ -1,0 +1,3 @@
+Face Clean
+Consulter README.md pour la configuration de GitHub, de Vercel et de Supabase.
+La version sans variables est une démonstration. Aucun compte, mot de passe, code administrateur ni donnée client ne figure dans cette copie.
