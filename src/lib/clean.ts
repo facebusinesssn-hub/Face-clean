@@ -18,7 +18,9 @@ export const orderSchema = z.object({
 });
 export function totalRange(plan: Pick<Plan, "min_price" | "max_price" | "id">, pairs: number) {
   const multiplier = plan.id === "mensuel" || plan.id === "reparations" ? 1 : pairs;
-  return { min: plan.min_price * multiplier, max: plan.max_price * multiplier };
+  // Existing plans store a range. The upper amount matches the advertised price.
+  const total = plan.max_price * multiplier;
+  return { min: total, max: total };
 }
 export const money = (n: number) => new Intl.NumberFormat("fr-FR").format(n);
 export const priceRange = (min: number, max: number) =>
@@ -26,3 +28,8 @@ export const priceRange = (min: number, max: number) =>
 export function whatsappMessage(o: Order) {
   return `Bonjour Face Clean ! Mon devis n° ${o.id}\nFormule : ${o.plan_name}\nNombre de paires : ${o.pairs}\nMarque / modèle : ${o.model || "Non précisé"}\nNom : ${o.customer_name}\nWhatsApp : ${o.phone}\nAdresse : ${o.address}\nTotal indicatif : ${priceRange(o.min_total, o.max_total)}${o.note ? `\nNote : ${o.note}` : ""}`;
 }
+
+export const defaultPhotos = {
+  hero_images: ["/images/soin-7709.jpg", "/images/soin-7758.jpg", "/images/soin-7711.jpg"],
+  gallery_images: ["/images/soin-7756.jpg", "/images/soin-7755.jpg", "/images/soin-7710.jpg"],
+};

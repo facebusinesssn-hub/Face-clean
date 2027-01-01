@@ -1,12 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
+import { useLiveSite, useTracking } from "@/lib/live";
+import { priceRange } from "@/lib/clean";
 import { ArrowLeft, CalendarDays, Check, PackageCheck, ReceiptText, Sparkles } from "lucide-react";
-import { getOrdersByRequestIds } from "@/lib/clean.functions";
-import type { Database } from "@/integrations/supabase/types";
-
-type Order = Database["public"]["Tables"]["orders"]["Row"];
-import { preview, sampleOrders } from "@/lib/preview";
+import { preview } from "@/lib/preview";
 const STORAGE_KEY = "faceclean-request-ids";
 const stages = [
   { id: "devis", label: "Devis créé", detail: "Votre devis a été enregistré." },
@@ -22,27 +19,24 @@ export const Route = createFileRoute("/suivi")({
 });
 
 function Suivi() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [message, setMessage] = useState("");
-  const remoteOrders = useServerFn(getOrdersByRequestIds);
-  const fetchOrders = preview ? sampleOrders : remoteOrders;
+  useLiveSite();
+  const [ids, setIds] = useState<string[] | null>(null);
   useEffect(() => {
-    let ids: string[] = [];
     try {
-      ids = JSON.parse(
+      const saved = JSON.parse(
         (preview ? sessionStorage : localStorage).getItem(STORAGE_KEY) ?? "[]",
-      ).filter((id: string) => typeof id === "string");
+      );
+      setIds(
+        [...new Set<string>(saved.filter((id: unknown) => typeof id === "string"))].slice(-100),
+      );
     } catch {
-      ids = [];
+      setIds([]);
     }
-    fetchOrders({ data: [...new Set(ids)] })
-      .then(setOrders)
-      .catch((e) =>
-        setMessage(e instanceof Error ? e.message : "Impossible de charger l’historique."),
-      )
-      .finally(() => setLoaded(true));
-  }, [fetchOrders]);
+  }, []);
+  const tracking = useTracking(ids ?? []);
+  const orders = tracking.data ?? [];
+  const loaded = ids !== null && (!ids.length || !tracking.isPending);
+  const message = tracking.isError ? "Impossible de charger l’historique." : "";
   return (
     <main className="tracking-page">
       <header className="tracking-header">
@@ -108,6 +102,8 @@ function Suivi() {
                       <span>
                         <small>Formule</small>
                         {order.plan_name}
+                        <br />
+                        {priceRange(order.min_total, order.max_total)}
                       </span>
                     </div>
                     <div>

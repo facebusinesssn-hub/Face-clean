@@ -1,19 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { totalRange, orderSchema, whatsappMessage } from "@/lib/clean";
 describe("Face Clean quote rules", () => {
-  it("multiplies exterior range by number of pairs", () =>
+  it("multiplies exterior price by number of pairs", () =>
     expect(totalRange({ id: "exterieur", min_price: 500, max_price: 1000 }, 3)).toEqual({
-      min: 1500,
-      max: 3000,
-    }));
-  it("multiplies comfort range by number of pairs", () =>
-    expect(totalRange({ id: "confort", min_price: 1000, max_price: 1500 }, 2)).toEqual({
-      min: 2000,
-      max: 3000,
-    }));
-  it("multiplies 360 range by number of pairs", () =>
-    expect(totalRange({ id: "360", min_price: 1500, max_price: 2000 }, 2)).toEqual({
       min: 3000,
+      max: 3000,
+    }));
+  it("multiplies comfort price by number of pairs", () =>
+    expect(totalRange({ id: "confort", min_price: 1000, max_price: 1500 }, 2)).toEqual({
+      min: 3000,
+      max: 3000,
+    }));
+  it("multiplies 360 price by number of pairs", () =>
+    expect(totalRange({ id: "360", min_price: 1500, max_price: 2000 }, 2)).toEqual({
+      min: 4000,
       max: 4000,
     }));
   it("monthly plan charges once per month rather than per pair", () =>
@@ -21,11 +21,17 @@ describe("Face Clean quote rules", () => {
       min: 10000,
       max: 10000,
     }));
-  it("monthly corrections retain the supplied range", () =>
+  it("monthly corrections use one fixed price", () =>
     expect(totalRange({ id: "reparations", min_price: 12000, max_price: 15000 }, 4)).toEqual({
-      min: 12000,
+      min: 15000,
       max: 15000,
     }));
+  it("uses the saved price for a new quote", () => {
+    expect(totalRange({ id: "confort", min_price: 1750, max_price: 1750 }, 2)).toEqual({
+      min: 3500,
+      max: 3500,
+    });
+  });
   it("allows optional model and note", () =>
     expect(
       orderSchema.safeParse({

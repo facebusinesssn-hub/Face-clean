@@ -2,7 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { preview, sample, sampleQuote } from "@/lib/preview";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import useEmblaCarousel from "embla-carousel-react";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -19,6 +20,7 @@ import {
 import { getSite, createOrder } from "@/lib/clean.functions";
 import {
   money,
+  defaultPhotos,
   priceRange,
   totalRange,
   orderSchema,
@@ -26,15 +28,11 @@ import {
   type Order,
 } from "@/lib/clean";
 import { invoiceBlob, downloadInvoice } from "@/lib/invoice";
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
+import { useTracking, useLiveSite, poll } from "@/lib/live";
 const siteQuery = queryOptions({
   queryKey: ["site"],
+  refetchInterval: poll,
+  refetchOnWindowFocus: "always",
   queryFn: async () => (preview ? sample : getSite()),
 });
 export const Route = createFileRoute("/")({
@@ -47,7 +45,7 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Nettoyage de sneakers à Dakar dès 500 FCFA. Choisis ton forfait, génère ton devis et confie tes paires à Face Clean.",
+          "Nettoyage de sneakers à Dakar. Choisis ton forfait, génère ton devis et confie tes paires à Face Clean.",
       },
       { property: "og:title", content: "Face Clean — Tes paires reprennent vie." },
       {
@@ -64,16 +62,30 @@ function FaceClean() {
   const {
     data: { plans, settings },
   } = useSuspenseQuery(siteQuery);
-  const navigate = Route.useNavigate();
+  useLiveSite();
   const { formule } = Route.useSearch();
-  const selected = plans.find((p) => p.id === formule) ?? plans[0];
+  const [choice, setChoice] = useState(formule);
+  const selected = plans.find((p) => p.id === choice) ?? plans[0];
   const [slide, setSlide] = useState(0);
+  const [viewport, carousel] = useEmblaCarousel({ loop: true, watchDrag: !settings.hero_video });
+  useEffect(() => {
+    if (!carousel) return;
+    const update = () => setSlide(carousel.selectedScrollSnap());
+    update();
+    carousel.on("select", update).on("reInit", update);
+    return () => {
+      carousel.off("select", update).off("reInit", update);
+    };
+  }, [carousel]);
+  const scrollTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(scrollTimer.current), []);
   const [compare, setCompare] = useState(50);
   const [pairs, setPairs] = useState(1);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
-  const [order, setOrder] = useState<Order | null>(null);
-  const [pdf, setPdf] = useState<Blob | null>(null);
+  const [created, setOrder] = useState<Order | null>(null);
+  const tracked = useTracking(created ? [created.request_id] : []);
+  const order = tracked.data?.[0] ?? created;
   const [requestId, setRequestId] = useState("");
   const [navActive, setNavActive] = useState("accueil");
   useEffect(() => {
@@ -89,12 +101,10 @@ function FaceClean() {
     }
     return () => window.removeEventListener("hashchange", sync);
   }, []);
-  const images = settings.hero_images.length
-    ? settings.hero_images
-    : ["/images/soin-7709.jpg", "/images/soin-7758.jpg", "/images/soin-7711.jpg"];
+  const images = settings.hero_images.length ? settings.hero_images : defaultPhotos.hero_images;
   const gallery = settings.gallery_images.length
     ? settings.gallery_images
-    : ["/images/soin-7756.jpg", "/images/soin-7755.jpg", "/images/soin-7710.jpg"];
+    : defaultPhotos.gallery_images;
   const totals = selected ? totalRange(selected, pairs) : { min: 0, max: 0 };
   const submit = useServerFn(createOrder);
   const mutation = useMutation({
@@ -110,28 +120,38 @@ function FaceClean() {
       }
       storage.setItem(key, JSON.stringify([...new Set([...ids, o.request_id])]));
       setOrder(o);
-      try {
-        setPdf(await invoiceBlob(o, settings.logo_url));
-      } catch {
-        setError("Devis enregistré. Le PDF n’a pas pu être préparé ; réessaie son téléchargement.");
-      }
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Réessaie dans un instant."),
   });
-  const choose = (id: string) => {
-    navigate({ to: ".", search: { formule: id }, replace: true });
+  const choose = (id: string, goToForm = false) => {
+    setChoice(id);
     setOrder(null);
-    setPdf(null);
+    setError("");
     setRequestId(crypto.randomUUID());
-    requestAnimationFrame(() => {
-      document.getElementById("devis")?.scrollIntoView({ block: "start", behavior: "auto" });
-    });
+    window.clearTimeout(scrollTimer.current);
+    if (goToForm) {
+      setNavActive("devis");
+      scrollTimer.current = window.setTimeout(() => {
+        document
+          .getElementById("devis")
+          ?.scrollIntoView({
+            block: "start",
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+              ? "instant"
+              : "smooth",
+          });
+      }, 200);
+    }
   };
   return (
     <div className="site-shell">
       <header className="topbar wrap">
         <a href="#accueil" aria-label="Face Clean, accueil">
-          <img className="brand-logo" src="/images/logo-face-clean-1080.png" alt="Face Clean" />
+          <img
+            className="brand-logo"
+            src={settings.logo_url || "/images/logo-face-clean-1080.png"}
+            alt="Face Clean"
+          />
         </a>
         <div className="location">
           <span className="live-dot" /> DAKAR, SÉNÉGAL
@@ -162,20 +182,35 @@ function FaceClean() {
             {settings.hero_video ? (
               <video src={settings.hero_video} controls loop playsInline poster={images[0]} />
             ) : (
-              <img
-                src={images[slide] ?? images[0]}
-                alt={
-                  [
-                    "Nettoyage d’une Jordan à la brosse avec des gants orange",
-                    "Brossage à la main d’une chaussure en cuir brun",
-                    "Jordan blanche et bleue avant et après nettoyage",
-                  ][slide]
-                }
-                style={{ objectPosition: ["50% 50%", "50% 68%", "50% 42%"][slide] }}
-                fetchPriority="high"
-                width={736}
-                height={920}
-              />
+              <div
+                className="fc-viewport"
+                ref={viewport}
+                role="region"
+                aria-label="Photos Face Clean"
+                aria-roledescription="carrousel"
+              >
+                <div className="fc-slides">
+                  {images.map((image, i) => (
+                    <img
+                      key={i}
+                      src={image}
+                      draggable={false}
+                      alt={
+                        !defaultPhotos.hero_images.includes(image)
+                          ? "Soin des chaussures " + (i + 1)
+                          : [
+                              "Nettoyage d’une Jordan à la brosse avec des gants orange",
+                              "Brossage à la main d’une chaussure en cuir brun",
+                              "Jordan blanche et bleue avant et après nettoyage",
+                            ][defaultPhotos.hero_images.indexOf(image)]
+                      }
+                      style={{ objectPosition: ["50% 50%", "50% 68%", "50% 42%"][i] ?? "center" }}
+                      fetchPriority={i === 0 ? "high" : "auto"}
+                      loading={i < 3 ? "eager" : "lazy"}
+                    />
+                  ))}
+                </div>
+              </div>
             )}
             <div className="photo-kicker">LE SOIN QUE TES PAIRES MÉRITENT</div>
             <div className="photo-label">
@@ -195,22 +230,25 @@ function FaceClean() {
                     © rawpixel
                   </small>
                 )}
-                <span>
-                  0{slide + 1}
-                  <span className="carousel-total"> / 0{images.length}</span>
+                <span aria-live="polite" aria-atomic="true">
+                  {String(slide + 1).padStart(2, "0")}
+                  <span className="carousel-total">
+                    {" "}
+                    / {String(images.length).padStart(2, "0")}
+                  </span>
                 </span>
                 <div>
                   <button
                     type="button"
                     aria-label="Photo précédente"
-                    onClick={() => setSlide((slide - 1 + images.length) % images.length)}
+                    onClick={() => carousel?.scrollPrev()}
                   >
                     <ChevronLeft size={18} />
                   </button>
                   <button
                     type="button"
                     aria-label="Photo suivante"
-                    onClick={() => setSlide((slide + 1) % images.length)}
+                    onClick={() => carousel?.scrollNext()}
                   >
                     <ChevronRight size={18} />
                   </button>
@@ -351,13 +389,13 @@ function FaceClean() {
             {plans
               .filter((p) => p.position < 4)
               .map((p, i) => (
-                <article className="plan-card" key={p.id}>
+                <article className="plan-card" data-selected={choice === p.id} key={p.id}>
                   <span className="plan-number">0{i + 1}</span>
                   <h3>{p.name}</h3>
                   <p>{p.description}</p>
                   <div className="plan-price plan-price-from">
                     <small>À partir de</small>
-                    <strong>{money([1000, 1500, 2000][i] ?? p.min_price)} FCFA</strong>
+                    <strong>{money(p.max_price)} FCFA</strong>
                     <small>/ paire</small>
                   </div>
                   <div className="plan-details">
@@ -368,8 +406,22 @@ function FaceClean() {
                         ? "Semelles & lacets inclus"
                         : "Nettoyage complet & teinte"}
                   </div>
-                  <button className="button outline" onClick={() => choose(p.id)}>
-                    Choisir <ArrowUpRight size={18} />
+                  <button
+                    className="button outline"
+                    aria-pressed={choice === p.id}
+                    onClick={() => choose(p.id, true)}
+                  >
+                    {choice === p.id ? (
+                      <>
+                        {" "}
+                        Sélectionné <Check size={19} />
+                      </>
+                    ) : (
+                      <>
+                        {" "}
+                        Choisir <ArrowUpRight size={18} />
+                      </>
+                    )}
                   </button>
                 </article>
               ))}
@@ -385,19 +437,49 @@ function FaceClean() {
               <p>On récupère tes paires chaque semaine pendant un mois.</p>
             </div>
             <div className="subscription-price">
-              <strong>{money(plans.find((p) => p.id === "mensuel")?.min_price ?? 10000)}</strong>
+              <strong>{money(plans.find((p) => p.id === "mensuel")?.max_price ?? 10000)}</strong>
               <span>FCFA / mois</span>
               <small>
                 Avec corrections (recoudre, recoller) :<br />
-                {priceRange(
-                  plans.find((p) => p.id === "reparations")?.min_price ?? 12000,
-                  plans.find((p) => p.id === "reparations")?.max_price ?? 15000,
-                )}
+                {money(plans.find((p) => p.id === "reparations")?.max_price ?? 15000)} FCFA
               </small>
             </div>
-            <button className="button ink" onClick={() => choose("mensuel")}>
-              Choisir <ArrowUpRight size={20} />
-            </button>
+            <div className="monthly-actions">
+              <button
+                className="button ink"
+                aria-pressed={choice === "mensuel"}
+                onClick={() => choose("mensuel", true)}
+              >
+                {choice === "mensuel" ? (
+                  <>
+                    {" "}
+                    Mensuel <Check size={19} />
+                  </>
+                ) : (
+                  <>
+                    {" "}
+                    Choisir le mensuel <ArrowUpRight size={18} />
+                  </>
+                )}
+              </button>
+              <button
+                className="button outline"
+                aria-pressed={choice === "reparations"}
+                onClick={() => choose("reparations", true)}
+              >
+                {choice === "reparations" ? (
+                  <>
+                    {" "}
+                    Avec corrections <Check size={19} />
+                  </>
+                ) : (
+                  <>
+                    {" "}
+                    Avec corrections <ArrowUpRight size={18} />
+                  </>
+                )}
+              </button>
+            </div>
           </article>
         </section>
         <section id="devis" className="quote-section">
@@ -438,9 +520,11 @@ function FaceClean() {
                   <button
                     className="button primary"
                     onClick={async () => {
-                      const blob = pdf ?? (await invoiceBlob(order, settings.logo_url));
-                      setPdf(blob);
-                      downloadInvoice(blob, order.id);
+                      try {
+                        downloadInvoice(await invoiceBlob(order, settings.logo_url), order.id);
+                      } catch {
+                        setError("Impossible de préparer le PDF. Réessaie.");
+                      }
                     }}
                   >
                     Télécharger ma facture PDF <FileText size={18} />
@@ -463,7 +547,7 @@ function FaceClean() {
                     className="text-button"
                     onClick={() => {
                       setOrder(null);
-                      setPdf(null);
+                      setError("");
                       setRequestId(crypto.randomUUID());
                     }}
                   >
@@ -497,18 +581,17 @@ function FaceClean() {
                   <h3>Ton devis, en quelques clics.</h3>
                   {preview && <p>Mode démo · Aucun devis ne sera transmis.</p>}
                   <label htmlFor="formule">Ta formule</label>
-                  <Select value={selected?.id ?? ""} onValueChange={choose}>
-                    <SelectTrigger id="formule">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {plans.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <select
+                    id="formule"
+                    value={selected?.id ?? ""}
+                    onChange={(e) => choose(e.currentTarget.value)}
+                  >
+                    {plans.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
                   <div className="form-row">
                     <div>
                       <label htmlFor="pairs">Nombre de paires</label>
@@ -525,8 +608,10 @@ function FaceClean() {
                       />
                     </div>
                     <div>
-                      <label>Prix indicatif</label>
-                      <div className="indicative-price">{priceRange(totals.min, totals.max)}</div>
+                      <label htmlFor="montant">Montant du devis</label>
+                      <output id="montant" className="indicative-price" aria-live="polite">
+                        {money(totals.max)} FCFA
+                      </output>
                     </div>
                   </div>
                   <label htmlFor="model">
@@ -594,7 +679,7 @@ function FaceClean() {
                     <ArrowUpRight size={20} />
                   </button>
                   <small className="form-disclaimer">
-                    Le prix final dépend de la paire et de son état.
+                    Les forfaits mensuels sont facturés une seule fois par mois.
                   </small>
                 </form>
               )}
@@ -640,7 +725,7 @@ function FaceClean() {
             <div className="footer-brand">
               <img
                 className="footer-logo"
-                src="/images/logo-face-clean-blanc-1080.png?v=2"
+                src={settings.logo_url || "/images/logo-face-clean-blanc-1080.png?v=2"}
                 alt="Face Clean"
                 onError={(e) => {
                   e.currentTarget.hidden = true;

@@ -1,21 +1,22 @@
-import { preview } from "@/lib/preview";
-import { verifyAdminCode } from "@/lib/clean.functions";
+import { AdminAccess } from "@/components/AdminAccess";
+import { notifySave } from "@/lib/live";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Session } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { ArrowLeft, ArrowUpRight, Upload, LogOut, FileText } from "lucide-react";
+import { ArrowLeft, Upload, LogOut, FileText } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { priceRange, type Plan, type Settings, type Order } from "@/lib/clean";
+import { defaultPhotos, priceRange, type Plan, type Settings, type Order } from "@/lib/clean";
 import { invoiceBlob, downloadInvoice } from "@/lib/invoice";
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
+const stages = ["devis", "collectee", "nettoyage", "prete", "remise"];
+const stageNames = ["Devis", "Paire récupérée", "En nettoyage", "Prête", "Remise"];
+const actions = [
+  "Confirmer la collecte",
+  "Démarrer le nettoyage",
+  "Marquer prête",
+  "Confirmer la remise",
+];
 export const Route = createFileRoute("/admin")({
   validateSearch: (s): { onglet?: string } =>
     typeof s["onglet"] === "string" ? { onglet: s["onglet"] } : {},
@@ -38,30 +39,52 @@ export const Route = createFileRoute("/admin")({
   }),
   component: Admin,
 });
+function Thumbnail({ src }: { src: string }) {
+  const photo = useQuery({
+    queryKey: ["admin-photo", src],
+    staleTime: 300000,
+    queryFn: async () => {
+      if (!src.startsWith("storage:")) return src;
+      const { data } = await supabase.storage
+        .from("clean-media")
+        .createSignedUrl(src.slice(8), 600);
+      return data?.signedUrl ?? null;
+    },
+  });
+  return photo.data ? <img src={photo.data} alt="" /> : <small>Aperçu…</small>;
+}
 function Admin() {
-  const [codeUnlocked, setCodeUnlocked] = useState(false);
-  const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState("");
   const [session, setSession] = useState<Session | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [editId, setEditId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [mediaTarget, setMediaTarget] = useState("hero_images");
+  const [slot, setSlot] = useState(-1);
+  const [dirty, setDirty] = useState(false);
   const queryClient = useQueryClient();
   const navigate = Route.useNavigate();
   const { onglet } = Route.useSearch();
   const tab = ["commandes", "tarifs", "contenus"].includes(onglet ?? "") ? onglet : "commandes";
+  useEffect(() => {
+    setDirty(false);
+    setSlot(-1);
+    setEditId(null);
+    setMessage("");
+  }, [tab]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [history, setHistory] = useState<Array<number | null>>([]);
   useEffect(() => {
-    if (preview) return;
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setLoaded(true);
+    if (!session) return;
+    const { data } = supabase.auth.onAuthStateChange((_event, s) => {
+      if (!s || s.user.id !== session.user.id) setSession(null);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [session]);
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(""), 5500);
+    return () => clearTimeout(timer);
+  }, [message]);
   const role = useQuery({
     queryKey: ["admin-role", session?.user.id],
     enabled: !!session,
@@ -74,7 +97,7 @@ function Admin() {
       return data;
     },
   });
-  const admin = role.data === true;
+  const admin = !!session && role.data === true;
   const data = useQuery({
     queryKey: ["admin-data", session?.user.id, cursor],
     enabled: admin,
@@ -94,7 +117,18 @@ function Admin() {
       return { plans: p.data, settings: s.data, orders: o.data };
     },
   });
+  const photos =
+    mediaTarget === "hero_images" || mediaTarget === "gallery_images"
+      ? data.data?.settings[mediaTarget]
+      : null;
+  const slots =
+    mediaTarget === "hero_images" || mediaTarget === "gallery_images"
+      ? Array.isArray(photos) && photos.length
+        ? photos.filter((x): x is string => typeof x === "string")
+        : defaultPhotos[mediaTarget]
+      : [];
   const refresh = async () => {
+    notifySave();
     await queryClient.invalidateQueries({ queryKey: ["admin-data"] });
     await queryClient.invalidateQueries({ queryKey: ["site"] });
   };
@@ -102,14 +136,15 @@ function Admin() {
     setBusy(true);
     setMessage("");
     try {
-      const min = Number(f.get("min"));
-      const max = Number(f.get("max"));
-      if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < min)
-        throw new Error("Le prix maximum doit être supérieur ou égal au minimum.");
+      const price = Number(f.get("price"));
+      if (!Number.isInteger(price) || price < 0 || price > 21474836)
+        throw new Error("Montant invalide.");
       const { error } = await supabase
         .from("plans")
-        .update({ min_price: min, max_price: max })
-        .eq("id", p.id);
+        .update({ min_price: price, max_price: price })
+        .eq("id", p.id)
+        .select("id")
+        .single();
       if (error) throw error;
       await refresh();
       setMessage("Tarifs enregistrés.");
@@ -139,6 +174,7 @@ function Admin() {
           v &&
           !v.startsWith("storage:") &&
           !v.startsWith("/__l5e/assets-v1/") &&
+          !v.startsWith("/images/") &&
           !v.startsWith("https://")
         )
           throw new Error("Un média doit être un fichier importé ou un lien https.");
@@ -155,6 +191,7 @@ function Admin() {
         if (
           !v.startsWith("storage:") &&
           !v.startsWith("/__l5e/assets-v1/") &&
+          !v.startsWith("/images/") &&
           !v.startsWith("https://")
         )
           throw new Error("Utilise des liens médias valides.");
@@ -167,9 +204,12 @@ function Admin() {
           hero_images: hero,
           gallery_images: gallery,
         })
-        .eq("id", 1);
+        .eq("id", 1)
+        .select("id")
+        .single();
       if (error) throw error;
       await refresh();
+      setDirty(false);
       setMessage("Contenus enregistrés.");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Enregistrement impossible.");
@@ -183,23 +223,26 @@ function Admin() {
     setMessage("");
     try {
       if (file.size > 25 * 1024 * 1024) throw new Error("Le fichier doit faire moins de 25 Mo.");
+      if (slot < 0 && slots.length >= 12) throw new Error("La galerie contient déjà 12 images.");
       const path = `${crypto.randomUUID()}.${file.name.split(".").pop()?.toLowerCase() ?? "jpg"}`;
       const { error } = await supabase.storage
         .from("clean-media")
         .upload(path, file, { contentType: file.type });
       if (error) throw error;
       const ref = `storage:${path}`;
-      const settings = data.data.settings;
       const update: Database["public"]["Tables"]["site_settings"]["Update"] =
         mediaTarget === "hero_images" || mediaTarget === "gallery_images"
           ? {
-              [mediaTarget]: [
-                ...(Array.isArray(settings[mediaTarget]) ? settings[mediaTarget] : []),
-                ref,
-              ],
+              [mediaTarget]:
+                slot < 0 ? [...slots, ref] : slots.map((img, i) => (i === slot ? ref : img)),
             }
           : { [mediaTarget]: ref };
-      const { error: saveError } = await supabase.from("site_settings").update(update).eq("id", 1);
+      const { error: saveError } = await supabase
+        .from("site_settings")
+        .update(update)
+        .eq("id", 1)
+        .select("id")
+        .single();
       if (saveError) throw saveError;
       await refresh();
       setMessage("Fichier importé et enregistré.");
@@ -209,151 +252,72 @@ function Admin() {
       setBusy(false);
     }
   };
-  const changeStatus = async (o: Order, value: string) => {
-    const current = o.stage ?? "devis";
-    const stage =
-      value === "reçue"
-        ? "collectee"
-        : value === "en cours"
-          ? current === "devis"
-            ? "collectee"
-            : "nettoyage"
-          : current === "nettoyage"
-            ? "prete"
-            : "remise";
-    const now = new Date();
-    const deadlines = {
-      collection_due: new Date(now.getTime() + 86400000).toISOString(),
-      cleaning_due: new Date(now.getTime() + 2 * 86400000).toISOString(),
-      ready_due: new Date(now.getTime() + 3 * 86400000).toISOString(),
-    };
-    const { error } = await supabase
-      .from("orders")
-      .update({ stage, ...(current === "devis" ? deadlines : {}) })
-      .eq("id", o.id);
-    if (error) setMessage("Vous devez avancer les étapes dans l’ordre.");
-    else {
+  const updateOrder = async (
+    o: Order,
+    changes: Database["public"]["Tables"]["orders"]["Update"],
+  ) => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase
+        .from("orders")
+        .update(changes)
+        .eq("id", o.id)
+        .eq("stage", o.stage)
+        .eq("max_total", o.max_total)
+        .select("id")
+        .single();
+      if (error) throw error;
+      setEditId(null);
       await refresh();
-      setMessage(`Commande n° ${o.id} mise à jour.`);
+      setMessage("Commande n° " + o.id + " enregistrée.");
+    } catch {
+      setMessage("Modification impossible. Actualise la commande et réessaie.");
+    } finally {
+      setBusy(false);
     }
   };
-  if (!codeUnlocked)
-    return (
-      <div className="admin-page wrap">
-        <header className="admin-header">
-          <Link to="/">
-            <ArrowLeft size={16} /> Retour au site
-          </Link>
-          <img className="brand-logo" src="/images/logo-face-clean-1080.png" alt="Face Clean" />
-        </header>
-        <section className="admin-card login-card">
-          <h1>Accès administrateur</h1>
-          <p>Saisissez le code d’accès à quatre chiffres.</p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (preview) {
-                setCodeError("La connexion administrateur est désactivée en mode démo.");
-                return;
-              }
-              try {
-                if (await verifyAdminCode({ data: code })) {
-                  setCodeUnlocked(true);
-                  setCodeError("");
-                  setCode("");
-                } else setCodeError("Code incorrect ou accès non configuré.");
-              } catch {
-                setCodeError("Accès indisponible.");
-              }
-            }}
-          >
-            <label htmlFor="admin-code">Code à quatre chiffres</label>
-            <input
-              id="admin-code"
-              inputMode="numeric"
-              pattern="[0-9]{4}"
-              maxLength={4}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-              required
-            />
-            <button className="button primary">Continuer</button>
-            {codeError && (
-              <p role="alert" className="error-message">
-                {codeError}
-              </p>
-            )}
-          </form>
-        </section>
-      </div>
-    );
+  const advance = (o: Order) => {
+    const stage = stages[stages.indexOf(o.stage) + 1];
+    if (!stage) return;
+    const due = (days: number) => new Date(Date.now() + days * 86400000).toISOString();
+    return updateOrder(o, {
+      stage,
+      ...(o.stage === "devis"
+        ? { collection_due: due(1), cleaning_due: due(2), ready_due: due(3) }
+        : {}),
+    });
+  };
+  if (!session) return <AdminAccess onLogin={setSession} />;
   return (
-    <div className="admin-page wrap">
+    <main className="admin-page wrap">
       <header className="admin-header">
         <Link to="/">
-          <ArrowLeft size={16} /> Retour au site
+          <ArrowLeft size={16} />
+          Voir le site
         </Link>
         <img className="brand-logo" src="/images/logo-face-clean-1080.png" alt="Face Clean" />
-        {session && (
-          <button
-            onClick={async () => {
-              await queryClient.cancelQueries();
-              queryClient.clear();
-              await supabase.auth.signOut();
-              setCursor(null);
-              setHistory([]);
-            }}
-          >
-            <LogOut size={16} /> Déconnexion
-          </button>
-        )}
+        <button
+          onClick={async () => {
+            setSession(null);
+            setDirty(false);
+            setSlot(-1);
+            setMessage("");
+            setEditId(null);
+            setCursor(null);
+            setHistory([]);
+            queryClient.removeQueries({ queryKey: ["admin-data"] });
+            queryClient.removeQueries({ queryKey: ["admin-role"] });
+            await supabase.auth.signOut({ scope: "local" });
+          }}
+        >
+          <LogOut size={16} />
+          Déconnexion
+        </button>
       </header>
       <h1>ESPACE ADMIN.</h1>
-      <p className="admin-subtitle">Les paires, les commandes, le reste. Tout est ici.</p>
-      {!loaded ? (
-        <p>Chargement…</p>
-      ) : !session ? (
-        <div className="admin-card login-card">
-          <h2>Connexion</h2>
-          <p>L’accès est réservé au compte administrateur Face Clean.</p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              setMessage("");
-              const f = new FormData(e.currentTarget);
-              const { error } = await supabase.auth.signInWithPassword({
-                email: String(f.get("email")),
-                password: String(f.get("password")),
-              });
-              if (error)
-                setMessage("Connexion impossible. Vérifie ton e-mail et ton mot de passe.");
-              setBusy(false);
-            }}
-          >
-            <label htmlFor="email">Adresse e-mail</label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              defaultValue="facebusiness.sn@gmail.com"
-              required
-              autoComplete="username"
-            />
-            <label htmlFor="password">Mot de passe</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              autoComplete="current-password"
-            />
-            <button className="button primary" disabled={busy}>
-              Se connecter <ArrowUpRight size={18} />
-            </button>
-          </form>
-        </div>
-      ) : role.isPending ? (
+      <p className="admin-subtitle">Gère les commandes, les prix et les photos de Face Clean.</p>
+      {role.isPending ? (
         <p>Vérification de l’accès…</p>
       ) : !admin ? (
         <div className="admin-card">
@@ -379,7 +343,7 @@ function Admin() {
               className={tab === "contenus" ? "selected" : ""}
               onClick={() => navigate({ to: ".", search: { onglet: "contenus" } })}
             >
-              Contenus & médias
+              Contenus
             </button>
           </nav>
           {data.isPending ? (
@@ -391,7 +355,7 @@ function Admin() {
               <>
                 {tab === "commandes" && (
                   <div className="admin-card">
-                    <h2>Commandes & factures</h2>
+                    <h2>Devis et commandes</h2>
                     {data.data.orders.length === 0 ? (
                       <p>Aucune commande pour le moment.</p>
                     ) : (
@@ -414,18 +378,27 @@ function Admin() {
                             {o.model && <p>Marque / modèle : {o.model}</p>}
                             {o.note && <p>Note : {o.note}</p>}
                             <div className="order-actions">
-                              <Select value={o.status} onValueChange={(v) => changeStatus(o, v)}>
-                                <SelectTrigger aria-label={`Statut de la commande ${o.id}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {["reçue", "en cours", "terminée"].map((s) => (
-                                    <SelectItem value={s} key={s}>
-                                      {s}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                              <span className="fc-state">
+                                {stageNames[stages.indexOf(o.stage)]}
+                              </span>
+                              {o.stage === "devis" && (
+                                <button
+                                  disabled={busy}
+                                  className="button outline"
+                                  onClick={() => setEditId(editId === o.id ? null : o.id)}
+                                >
+                                  {editId === o.id ? "Annuler" : "Modifier le devis"}
+                                </button>
+                              )}
+                              {actions[stages.indexOf(o.stage)] && (
+                                <button
+                                  className="button primary"
+                                  disabled={busy || editId === o.id}
+                                  onClick={() => advance(o)}
+                                >
+                                  {actions[stages.indexOf(o.stage)]}
+                                </button>
+                              )}
                               <button
                                 className="button outline"
                                 onClick={async () => {
@@ -447,6 +420,35 @@ function Admin() {
                                 <FileText size={16} /> Facture PDF
                               </button>
                             </div>
+                            {editId === o.id && o.stage === "devis" && (
+                              <form
+                                className="fc-edit"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const f = new FormData(e.currentTarget);
+                                  const total = Number(f.get("total"));
+                                  if (!Number.isInteger(total) || total < 0 || total > 2147483647)
+                                    return;
+                                  void updateOrder(o, { min_total: total, max_total: total });
+                                }}
+                              >
+                                <label>
+                                  Total de ce devis en FCFA
+                                  <input
+                                    name="total"
+                                    type="number"
+                                    inputMode="numeric"
+                                    min="0"
+                                    max="2147483647"
+                                    required
+                                    defaultValue={o.max_total}
+                                  />
+                                </label>
+                                <button className="button primary" disabled={busy}>
+                                  Enregistrer le montant
+                                </button>
+                              </form>
+                            )}
                           </article>
                         ))}
                       </div>
@@ -476,6 +478,10 @@ function Admin() {
                 )}
                 {tab === "tarifs" && (
                   <div className="admin-prices">
+                    <p className="fc-help">
+                      Un seul tarif par forfait. Les nouveaux prix apparaissent sur le site et dans
+                      les prochains devis. Pour corriger un devis existant, ouvre Commandes.
+                    </p>
                     {data.data.plans.map((p) => (
                       <form
                         className="admin-card"
@@ -487,21 +493,16 @@ function Admin() {
                       >
                         <h3>{p.name}</h3>
                         <label>
-                          Prix minimum (FCFA)
+                          {["mensuel", "reparations"].includes(p.id)
+                            ? "Prix par mois"
+                            : "Prix par paire"}{" "}
+                          (FCFA)
                           <input
-                            name="min"
+                            name="price"
                             type="number"
+                            inputMode="numeric"
                             min="0"
-                            required
-                            defaultValue={p.min_price}
-                          />
-                        </label>
-                        <label>
-                          Prix maximum (FCFA)
-                          <input
-                            name="max"
-                            type="number"
-                            min="0"
+                            max="21474836"
                             required
                             defaultValue={p.max_price}
                           />
@@ -521,28 +522,61 @@ function Admin() {
                         Images et vidéos privées, affichées uniquement lorsqu’elles sont ajoutées au
                         site. Maximum 25 Mo.
                       </p>
-                      <label>Emplacement</label>
-                      <Select value={mediaTarget} onValueChange={setMediaTarget}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {[
-                            { id: "hero_images", name: "Carrousel accueil" },
-                            { id: "hero_video", name: "Vidéo accueil" },
-                            { id: "before_image", name: "Photo avant" },
-                            { id: "after_image", name: "Photo après" },
-                            { id: "gallery_images", name: "Galerie nettoyage" },
-                            { id: "logo_url", name: "Logo officiel" },
-                          ].map((t) => (
-                            <SelectItem value={t.id} key={t.id}>
-                              {t.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <label htmlFor="media-target">Emplacement</label>
+                      <select
+                        id="media-target"
+                        disabled={busy}
+                        value={mediaTarget}
+                        onChange={(e) => {
+                          setMediaTarget(e.currentTarget.value);
+                          setSlot(-1);
+                        }}
+                      >
+                        {[
+                          { id: "hero_images", name: "Carrousel accueil" },
+                          { id: "hero_video", name: "Vidéo accueil" },
+                          { id: "before_image", name: "Photo avant" },
+                          { id: "after_image", name: "Photo après" },
+                          { id: "gallery_images", name: "Galerie nettoyage" },
+                          { id: "logo_url", name: "Logo officiel" },
+                        ].map((t) => (
+                          <option value={t.id} key={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                      {slots.length > 0 && (
+                        <>
+                          <p>Touche une photo pour la remplacer ou choisis « Ajouter ».</p>
+                          <div className="fc-thumbs">
+                            {slots.map((src, i) => (
+                              <button
+                                key={i}
+                                disabled={busy}
+                                aria-pressed={slot === i}
+                                aria-label={"Remplacer la photo " + (i + 1)}
+                                onClick={() => setSlot(i)}
+                              >
+                                <Thumbnail src={src} />
+                                <span>{i + 1}</span>
+                              </button>
+                            ))}
+                            {slots.length < 12 && (
+                              <button
+                                disabled={busy}
+                                aria-pressed={slot === -1}
+                                onClick={() => setSlot(-1)}
+                              >
+                                + Ajouter
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                      {dirty && <p>Enregistre les contenus avant d’importer.</p>}
                       <label className="upload-control">
-                        <Upload size={20} /> Choisir un fichier
+                        <Upload size={20} />{" "}
+                        {slot < 0 ? "Importer et publier" : "Remplacer la photo " + (slot + 1)}
                         <input
                           type="file"
                           accept={
@@ -550,10 +584,11 @@ function Admin() {
                               ? "video/mp4,video/webm"
                               : "image/jpeg,image/png,image/webp"
                           }
-                          disabled={busy}
+                          disabled={busy || dirty}
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) upload(file);
+                            e.target.value = "";
                           }}
                         />
                       </label>
@@ -565,47 +600,67 @@ function Admin() {
                     <form
                       className="admin-card"
                       key={JSON.stringify(data.data.settings)}
+                      onChange={() => setDirty(true)}
                       onSubmit={(e) => {
                         e.preventDefault();
                         saveSettings(new FormData(e.currentTarget));
                       }}
                     >
                       <h2>Contenus du site</h2>
-                      {[
-                        { key: "boutique_url", label: "Lien de FACE Boutique" },
-                        { key: "whatsapp_number", label: "WhatsApp complet (221 + 9 chiffres)" },
-                        { key: "logo_url", label: "Logo" },
-                        { key: "hero_video", label: "Vidéo accueil (vide = carrousel)" },
-                        { key: "before_image", label: "Photo avant" },
-                        { key: "after_image", label: "Photo après" },
-                      ].map(({ key, label }) => (
-                        <label key={key}>
-                          {label}
-                          <input
-                            name={key}
-                            defaultValue={String(data.data.settings[key as keyof Settings] ?? "")}
-                          />
-                        </label>
-                      ))}
-                      {(["hero_images", "gallery_images"] as const).map((key) => (
-                        <label key={key}>
-                          {key === "hero_images" ? "Photos accueil" : "Galerie nettoyage"} — un lien
-                          par ligne
-                          <textarea
-                            name={key}
-                            rows={4}
-                            defaultValue={
-                              Array.isArray(data.data.settings[key])
-                                ? data.data.settings[key].join("\n")
-                                : ""
-                            }
-                          />
-                        </label>
-                      ))}
-                      <p>
-                        Efface un lien pour retirer une image de l’affichage. Les anciens fichiers
-                        sont conservés.
-                      </p>
+                      <p>Enregistre tes modifications avant d’importer un autre fichier.</p>
+                      <label>
+                        Lien de FACE Boutique
+                        <input
+                          name="boutique_url"
+                          type="url"
+                          required
+                          defaultValue={data.data.settings.boutique_url}
+                        />
+                      </label>
+                      <label>
+                        WhatsApp (221 + 9 chiffres)
+                        <input
+                          type="tel"
+                          name="whatsapp_number"
+                          defaultValue={data.data.settings.whatsapp_number}
+                        />
+                      </label>
+                      <details className="fc-media">
+                        <summary>Liens des médias et ordre des photos</summary>
+                        {[
+                          { key: "logo_url", label: "Logo" },
+                          { key: "hero_video", label: "Vidéo accueil (vide = carrousel)" },
+                          { key: "before_image", label: "Photo avant" },
+                          { key: "after_image", label: "Photo après" },
+                        ].map(({ key, label }) => (
+                          <label key={key}>
+                            {label}
+                            <input
+                              name={key}
+                              defaultValue={String(data.data.settings[key as keyof Settings] ?? "")}
+                            />
+                          </label>
+                        ))}
+                        {(["hero_images", "gallery_images"] as const).map((key) => (
+                          <label key={key}>
+                            {key === "hero_images" ? "Photos accueil" : "Galerie nettoyage"} — un
+                            lien par ligne
+                            <textarea
+                              name={key}
+                              rows={4}
+                              defaultValue={
+                                Array.isArray(data.data.settings[key])
+                                  ? data.data.settings[key].join("\n")
+                                  : ""
+                              }
+                            />
+                          </label>
+                        ))}
+                        <p>
+                          Efface un lien pour retirer une image de l’affichage. Les anciens fichiers
+                          sont conservés.
+                        </p>
+                      </details>
                       <button className="button primary" disabled={busy}>
                         Enregistrer les contenus
                       </button>
@@ -622,6 +677,6 @@ function Admin() {
           {message}
         </p>
       )}
-    </div>
+    </main>
   );
 }
