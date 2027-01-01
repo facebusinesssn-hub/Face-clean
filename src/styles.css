@@ -476,3 +476,7 @@ html{scroll-behavior:smooth;scroll-padding-top:35px}body{font-family:var(--font-
 .fc-thumbs span {position:absolute;left:4px;bottom:4px;border-radius:4px;padding:2px 7px;background:var(--ink);color:white;font-size:12px}
 .admin-page .admin-card .fc-media {margin-top:20px}
 .fc-media summary {font-size:14px;font-weight:700;cursor:pointer;padding:10px 0}
+.fc-mail {padding:16px;background:var(--secondary);border-left:4px solid var(--primary);border-radius:8px;line-height:1.5;font-size:14px}
+.admin-card .fc-mail p {margin:4px 0;font-weight:600;overflow-wrap:anywhere}
+.fc-mail-row {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;font-size:13px;margin-block:14px}
+.fc-mail-row button {min-height:44px;padding:10px 14px}

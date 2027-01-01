@@ -95,6 +95,14 @@ export const createOrder = createServerFn({ method: "POST" })
       }
       throw new Error("Ton devis n’a pas pu être enregistré. Réessaie.");
     }
+    // Only a successful new insert sends mail. A saved quote remains valid if delivery fails.
+    try {
+      const { deliverQuote } = await import("./quote-mail.server");
+      const result = await deliverQuote(order, true);
+      if (result !== "accepted") console.warn("Face Clean mail", order.id, result);
+    } catch {
+      console.warn("Face Clean mail unavailable", order.id);
+    }
     return order;
   });
 

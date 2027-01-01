@@ -3,6 +3,9 @@ import type { Order } from "./clean";
 import { priceRange } from "./clean";
 export async function invoiceBlob(o: Order, logo: string) {
   const pdf = await PDFDocument.create();
+  // Keep the attached PDF identical across retries of the same quote.
+  pdf.setCreationDate(new Date(o.created_at));
+  pdf.setModificationDate(new Date(o.created_at));
   const page = pdf.addPage([595, 842]);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -36,7 +39,7 @@ export async function invoiceBlob(o: Order, logo: string) {
   text(`${o.status==="test" ? "TEST" : "FACTURE"} / DEVIS N° ${o.id}`, 42, 673, 20, true);
   text(new Date(o.created_at).toLocaleDateString("fr-FR"), 42, 650);
   const wrap = (value: string, y: number) => {
-    const words = value.replace(/[\r\n]+/g, " ").split(" ");
+    const words = value.replace(/[^\u0020-\u007e\u00a0-\u00ff\u2013\u2014\u2018\u2019]/gu, " ").replace(/[\r\n]+/g, " ").split(" ");
     let line = "";
     for (const word of words) {
       if (regular.widthOfTextAtSize(`${line} ${word}`, 11) > 490) {

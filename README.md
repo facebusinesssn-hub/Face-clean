@@ -32,3 +32,13 @@ Les médias renseignés dans site_settings ont priorité sur les images incluses
 ## Vérifier en local
 
 Avec Node.js 24, exécuter `npm ci`, puis `npm run dev`. Pour les contrôles, lancer `npm test`, `npx tsc --noEmit` et `npm run build`. La compilation Vercel produit `.vercel/output`.
+
+## Notifications des devis
+
+Chaque nouvelle commande enregistrée sur le site déclenche un e-mail avec le détail du devis et son PDF vers facebusiness.sn@gmail.com. Le mode démo et les changements de statut ne déclenchent aucun envoi.
+
+1. Créer une clé d’envoi dans https://resend.com/api-keys et enregistrer le secret `RESEND_API_KEY` dans Vercel, environnement Production. Ne jamais utiliser le préfixe VITE_.
+2. Pour un essai avec onboarding@resend.dev, le compte Resend doit avoir la même adresse que le destinataire. Pour la production, vérifier un domaine d’envoi dans https://resend.com/domains et renseigner `FACE_CLEAN_FROM` avec une adresse de ce domaine, sans nom d’affichage.
+3. Redéployer, puis vérifier avec un devis fictif dans l’admin, dans Resend et dans Gmail. Les coordonnées et le PDF transitent par Resend.
+
+La commande reste enregistrée en cas d’échec. Une deuxième tentative automatique est prévue en cas de problème réseau, de limite temporaire ou d’erreur serveur. La rubrique Commandes permet d’envoyer les devis sans confirmation, y compris les anciens. Vérifier le journal Resend avant toute relance si le résultat est incertain. Le reçu dans le stockage privé clean-media/mail-receipts contient uniquement l’identifiant du message accepté par Resend. Il ne garantit pas la livraison dans Gmail.

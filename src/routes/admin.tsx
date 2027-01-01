@@ -1,3 +1,4 @@
+import { manageQuoteMail } from "@/lib/mail.functions";
 import { AdminAccess } from "@/components/AdminAccess";
 import { notifySave } from "@/lib/live";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -117,6 +118,34 @@ function Admin() {
       return { plans: p.data, settings: s.data, orders: o.data };
     },
   });
+  const ids = data.data?.orders.slice(0, 20).map((order) => order.id) ?? [];
+  const mail = useQuery({
+    queryKey: ["admin-mail", session?.user.id, ids],
+    enabled: admin && tab === "commandes" && !!data.data,
+    retry: 1,
+    queryFn: () => manageQuoteMail({ data: { action: "status", ids } }),
+  });
+  async function sendMail(id: number) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const { result } = await manageQuoteMail({ data: { action: "send", id } });
+      setMessage(
+        result === "accepted"
+          ? "E-mail accepté par Resend."
+          : result === "off"
+            ? "Clé Resend manquante."
+            : result === "rejected"
+              ? "Envoi refusé. Vérifie la clé et l’expéditeur dans Resend."
+              : "Envoi non confirmé. Vérifie Resend avant de réessayer.",
+      );
+      await mail.refetch();
+    } catch {
+      setMessage("Envoi non confirmé. Vérifie Resend avant de réessayer.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const photos =
     mediaTarget === "hero_images" || mediaTarget === "gallery_images"
       ? data.data?.settings[mediaTarget]
@@ -356,6 +385,19 @@ function Admin() {
                 {tab === "commandes" && (
                   <div className="admin-card">
                     <h2>Devis et commandes</h2>
+                    <aside className="fc-mail">
+                      <strong>Notifications par e-mail</strong>
+                      <p>facebusiness.sn@gmail.com</p>
+                      {mail.isError
+                        ? "Suivi indisponible. Actualise la page."
+                        : !mail.data
+                          ? "Vérification…"
+                          : mail.data.mode === "off"
+                            ? "Envoi désactivé. Ajoute RESEND_API_KEY dans Vercel puis redéploie."
+                            : mail.data.mode === "test"
+                              ? "Expéditeur de test. Le compte Resend doit utiliser cette adresse."
+                              : "Expéditeur configuré."}
+                    </aside>
                     {data.data.orders.length === 0 ? (
                       <p>Aucune commande pour le moment.</p>
                     ) : (
@@ -377,6 +419,27 @@ function Admin() {
                             </p>
                             {o.model && <p>Marque / modèle : {o.model}</p>}
                             {o.note && <p>Note : {o.note}</p>}
+                            {mail.data && (
+                              <div className="fc-mail-row">
+                                {mail.data.sent.includes(o.id) ? (
+                                  <span>E-mail accepté par Resend</span>
+                                ) : (
+                                  <>
+                                    <span>Aucun envoi confirmé</span>
+                                    {mail.data.mode !== "off" && (
+                                      <button
+                                        type="button"
+                                        className="button outline"
+                                        disabled={busy}
+                                        onClick={() => sendMail(o.id)}
+                                      >
+                                        Envoyer par e-mail
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            )}
                             <div className="order-actions">
                               <span className="fc-state">
                                 {stageNames[stages.indexOf(o.stage)]}
