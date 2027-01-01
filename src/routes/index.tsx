@@ -1,3 +1,4 @@
+import { rememberOrder } from "@/lib/order-history";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -80,7 +81,11 @@ function FaceClean() {
   const scrollTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(scrollTimer.current), []);
   const [compare, setCompare] = useState(50);
-  const [pairs, setPairs] = useState(1);
+  const [quantity, setQuantity] = useState("1");
+  const pairs = Number(quantity);
+  const validPairs = Number.isInteger(pairs) && pairs >= 1 && pairs <= 100;
+  const [stored, setStored] = useState(true);
+  const confirmation = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [created, setOrder] = useState<Order | null>(null);
@@ -109,20 +114,17 @@ function FaceClean() {
   const submit = useServerFn(createOrder);
   const mutation = useMutation({
     mutationFn: preview ? sampleQuote : submit,
-    onSuccess: async (o) => {
-      const storage = preview ? sessionStorage : localStorage;
-      const key = "faceclean-request-ids";
-      let ids: string[] = [];
-      try {
-        ids = JSON.parse(storage.getItem(key) ?? "[]");
-      } catch {
-        ids = [];
-      }
-      storage.setItem(key, JSON.stringify([...new Set([...ids, o.request_id])]));
+    onSuccess: (o) => {
+      setStored(rememberOrder(o.request_id));
       setOrder(o);
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Réessaie dans un instant."),
   });
+  useEffect(() => {
+    if (!created) return;
+    confirmation.current?.focus({ preventScroll: true });
+    confirmation.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [created]);
   const choose = (id: string, goToForm = false) => {
     setChoice(id);
     setOrder(null);
@@ -510,15 +512,20 @@ function FaceClean() {
             </div>
             <div className="quote-card">
               {order ? (
-                <div className="quote-success">
-                  <Check size={34} />
-                  <h3>Ton devis est prêt !</h3>
-                  <p>
-                    Facture n° {order.id} · {order.plan_name}
-                  </p>
+                <div className="quote-success" ref={confirmation} tabIndex={-1} aria-labelledby="quote-received">
+                  <span className="fc-confirm"><Check size={30} /></span>
+                  <h3 id="quote-received" role="status">
+                    {preview ? "Devis de démonstration" : "Ton devis a bien été reçu !"}
+                  </h3>
+                  <p>{preview ? "Simulation uniquement, aucun devis transmis." : "Face Clean a enregistré ta demande. Suis son avancement dans Mes commandes."}</p>
+                  <p>Devis n° {order.id} · {order.plan_name} · {order.pairs} {order.pairs > 1 ? "paires" : "paire"}</p>
                   <strong>{priceRange(order.min_total, order.max_total)}</strong>
+                  {!stored && <p role="alert">Ton navigateur bloque la sauvegarde de l’historique. Télécharge le PDF avant de quitter cette page.</p>}
+                  <Link className="button primary" to="/suivi" resetScroll>
+                    Mes commandes <ArrowRight size={18} />
+                  </Link>
                   <button
-                    className="button primary"
+                    className="button outline"
                     onClick={async () => {
                       try {
                         downloadInvoice(await invoiceBlob(order, settings.logo_url), order.id);
@@ -527,7 +534,7 @@ function FaceClean() {
                       }
                     }}
                   >
-                    Télécharger ma facture PDF <FileText size={18} />
+                    Télécharger mon devis PDF <FileText size={18} />
                   </button>
                   {/^221\d{9}$/.test(settings.whatsapp_number) ? (
                     <a
@@ -536,13 +543,7 @@ function FaceClean() {
                     >
                       Envoyer sur WhatsApp <ArrowUpRight size={18} />
                     </a>
-                  ) : (
-                    <p className="small-note">
-                      {preview
-                        ? "Simulation conservée dans cet onglet uniquement."
-                        : "Le numéro WhatsApp Face Clean est en cours de confirmation. Ton devis est bien enregistré."}
-                    </p>
-                  )}
+                  ) : null}
                   <button
                     className="text-button"
                     onClick={() => {
@@ -601,17 +602,17 @@ function FaceClean() {
                         type="number"
                         min="1"
                         max="100"
-                        value={pairs}
-                        onChange={(e) =>
-                          setPairs(Math.max(1, Math.min(100, Number(e.target.value))))
-                        }
+                        inputMode="numeric"
+                        step="1"
+                        value={quantity}
+                        onChange={(e) => setQuantity(e.currentTarget.value)}
                         required
                       />
                     </div>
                     <div>
                       <label htmlFor="montant">Montant du devis</label>
                       <output id="montant" className="indicative-price" aria-live="polite">
-                        {money(totals.max)} FCFA
+                        {validPairs ? money(totals.max) + " FCFA" : "—"}
                       </output>
                     </div>
                   </div>

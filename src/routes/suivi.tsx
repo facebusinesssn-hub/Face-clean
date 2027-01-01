@@ -1,18 +1,10 @@
+import { historyIds, progress, steps } from "@/lib/order-history";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useLiveSite, useTracking } from "@/lib/live";
 import { priceRange } from "@/lib/clean";
 import { ArrowLeft, CalendarDays, Check, PackageCheck, ReceiptText, Sparkles } from "lucide-react";
 import { preview } from "@/lib/preview";
-const STORAGE_KEY = "faceclean-request-ids";
-const stages = [
-  { id: "devis", label: "Devis créé", detail: "Votre devis a été enregistré." },
-  { id: "collectee", label: "Paire récupérée", detail: "La paire est prise en charge." },
-  { id: "nettoyage", label: "Nettoyage en cours", detail: "Votre paire est en traitement." },
-  { id: "prete", label: "Paire prête", detail: "Le nettoyage est terminé." },
-  { id: "remise", label: "Paire remise", detail: "La paire est disponible pour récupération." },
-] as const;
-
 export const Route = createFileRoute("/suivi")({
   component: Suivi,
   head: () => ({ meta: [{ title: "Mes commandes — Face Clean" }] }),
@@ -21,22 +13,22 @@ export const Route = createFileRoute("/suivi")({
 function Suivi() {
   useLiveSite();
   const [ids, setIds] = useState<string[] | null>(null);
+  const [page, setPage] = useState(0);
+  const pageSize = 20;
   useEffect(() => {
-    try {
-      const saved = JSON.parse(
-        (preview ? sessionStorage : localStorage).getItem(STORAGE_KEY) ?? "[]",
-      );
-      setIds(
-        [...new Set<string>(saved.filter((id: unknown) => typeof id === "string"))].slice(-100),
-      );
-    } catch {
-      setIds([]);
-    }
+    const sync = () => {
+      setIds(historyIds().reverse());
+      setPage(0);
+    };
+    sync();
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
   }, []);
-  const tracking = useTracking(ids ?? []);
+  const tracking = useTracking(ids?.slice(page * pageSize, (page + 1) * pageSize) ?? []);
   const orders = tracking.data ?? [];
   const loaded = ids !== null && (!ids.length || !tracking.isPending);
-  const message = tracking.isError ? "Impossible de charger l’historique." : "";
+  const [pdfError, setPdfError] = useState("");
+  const message = tracking.isError ? "Impossible de charger l’historique." : pdfError;
   return (
     <main className="tracking-page">
       <header className="tracking-header">
@@ -57,13 +49,23 @@ function Suivi() {
             <ReceiptText size={16} /> Historique personnel
           </span>
           <h1>MES COMMANDES</h1>
-          <p>Retrouvez vos commandes et suivez chaque étape du soin apporté à vos paires.</p>
+          <p>
+            {preview
+              ? "Simulation conservée dans cet onglet."
+              : "Retrouve ici les devis créés dans ce navigateur, même après la livraison."}
+          </p>
         </div>
       </section>
       <div className="wrap tracking-content">
         {!loaded ? (
           <section className="tracking-empty">
-            <p>Chargement de vos devis…</p>
+            <p>Chargement de tes devis…</p>
+          </section>
+        ) : tracking.isError && !orders.length ? (
+          <section className="tracking-empty">
+            <button className="button primary" onClick={() => void tracking.refetch()}>
+              Réessayer
+            </button>
           </section>
         ) : orders.length === 0 ? (
           <section className="tracking-empty">
@@ -71,10 +73,7 @@ function Suivi() {
               <ReceiptText size={34} />
             </span>
             <h2>Aucun devis sur cet appareil</h2>
-            <p>
-              Générez un devis depuis la page d’accueil : il apparaîtra automatiquement ici sur ce
-              navigateur.
-            </p>
+            <p>Crée un devis depuis la page d’accueil. Tu le retrouveras ici sur ce navigateur.</p>
             <Link className="button primary" to="/" hash="devis">
               Créer un devis <ArrowLeft className="tracking-empty-arrow" size={18} />
             </Link>
@@ -82,11 +81,8 @@ function Suivi() {
         ) : (
           <div className="tracking-list">
             {orders.map((order) => {
-              const index = Math.max(
-                0,
-                stages.findIndex((s) => s.id === order.stage),
-              );
-              const current = stages[index] ?? stages[0];
+              const index = progress(order.stage).index;
+              const current = steps[index] ?? steps[0];
               return (
                 <article className="tracking-order" key={order.id}>
                   <div className="tracking-order-head">
@@ -122,7 +118,7 @@ function Suivi() {
                     </div>
                   </div>
                   <div className="tracking-timeline">
-                    {stages.map((stage, i) => (
+                    {steps.map((stage, i) => (
                       <div
                         className={
                           i < index
@@ -131,7 +127,8 @@ function Suivi() {
                               ? "tracking-step active"
                               : "tracking-step"
                         }
-                        key={stage.id}
+                        key={stage.label}
+                        aria-current={i === index ? "step" : undefined}
                       >
                         <div className="tracking-step-marker">
                           {i <= index ? <Check size={17} /> : i + 1}
@@ -139,29 +136,64 @@ function Suivi() {
                         <div className="tracking-step-copy">
                           <strong>{stage.label}</strong>
                           <span>{stage.detail}</span>
-                          {stage.id === "collectee" && order.collection_due && (
+                          {i === 3 && order.delivered_at && (
                             <small>
-                              Prévu : {new Date(order.collection_due).toLocaleString("fr-FR")}
-                            </small>
-                          )}
-                          {stage.id === "nettoyage" && order.cleaning_due && (
-                            <small>
-                              Prévu : {new Date(order.cleaning_due).toLocaleString("fr-FR")}
-                            </small>
-                          )}
-                          {stage.id === "prete" && order.ready_due && (
-                            <small>
-                              Disponible : {new Date(order.ready_due).toLocaleString("fr-FR")}
+                              Le {new Date(order.delivered_at).toLocaleDateString("fr-FR")}
                             </small>
                           )}
                         </div>
                       </div>
                     ))}
                   </div>
+                  {!preview && (
+                    <button
+                      className="fc-order-pdf"
+                      type="button"
+                      aria-label={"Télécharger le devis n° " + order.id + " en PDF"}
+                      onClick={async () => {
+                        setPdfError("");
+                        try {
+                          const { invoiceBlob, downloadInvoice } = await import("@/lib/invoice");
+                          downloadInvoice(await invoiceBlob(order, ""), order.id);
+                        } catch {
+                          setPdfError("Impossible de télécharger le devis. Réessaie.");
+                        }
+                      }}
+                    >
+                      <ReceiptText size={17} /> Télécharger le devis PDF
+                    </button>
+                  )}
                 </article>
               );
             })}
           </div>
+        )}
+        {ids && ids.length > pageSize && (
+          <nav className="fc-pages" aria-label="Pages des commandes">
+            <button
+              className="button outline"
+              disabled={!page}
+              onClick={() => {
+                setPage(page - 1);
+                window.scrollTo(0, 0);
+              }}
+            >
+              Précédente
+            </button>
+            <span>
+              {page + 1} / {Math.ceil(ids.length / pageSize)}
+            </span>
+            <button
+              className="button outline"
+              disabled={(page + 1) * pageSize >= ids.length}
+              onClick={() => {
+                setPage(page + 1);
+                window.scrollTo(0, 0);
+              }}
+            >
+              Suivante
+            </button>
+          </nav>
         )}
       </div>
       {message && (

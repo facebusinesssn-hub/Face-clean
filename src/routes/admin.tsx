@@ -1,3 +1,4 @@
+import { progress, steps } from "@/lib/order-history";
 import { manageQuoteMail } from "@/lib/mail.functions";
 import { AdminAccess } from "@/components/AdminAccess";
 import { notifySave } from "@/lib/live";
@@ -10,14 +11,6 @@ import { ArrowLeft, Upload, LogOut, FileText } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { defaultPhotos, priceRange, type Plan, type Settings, type Order } from "@/lib/clean";
 import { invoiceBlob, downloadInvoice } from "@/lib/invoice";
-const stages = ["devis", "collectee", "nettoyage", "prete", "remise"];
-const stageNames = ["Devis", "Paire récupérée", "En nettoyage", "Prête", "Remise"];
-const actions = [
-  "Confirmer la collecte",
-  "Démarrer le nettoyage",
-  "Marquer prête",
-  "Confirmer la remise",
-];
 export const Route = createFileRoute("/admin")({
   validateSearch: (s): { onglet?: string } =>
     typeof s["onglet"] === "string" ? { onglet: s["onglet"] } : {},
@@ -102,6 +95,7 @@ function Admin() {
   const data = useQuery({
     queryKey: ["admin-data", session?.user.id, cursor],
     enabled: admin,
+    refetchInterval: tab === "commandes" ? 20000 : false,
     queryFn: async () => {
       let ordersQuery = supabase
         .from("orders")
@@ -283,39 +277,34 @@ function Admin() {
   };
   const updateOrder = async (
     o: Order,
-    changes: Database["public"]["Tables"]["orders"]["Update"],
+    changes: Database["public"]["Tables"]["orders"]["Update"] | "advance",
   ) => {
     setBusy(true);
     setMessage("");
     try {
-      const { error } = await supabase
-        .from("orders")
-        .update(changes)
-        .eq("id", o.id)
-        .eq("stage", o.stage)
-        .eq("max_total", o.max_total)
-        .select("id")
-        .single();
-      if (error) throw error;
+      let previous = o.stage;
+      const updates = changes === "advance" ? progress(o.stage).next.map(stage => ({ stage })) : [changes];
+      for (const update of updates) {
+        const { error } = await supabase
+          .from("orders")
+          .update(update)
+          .eq("id", o.id)
+          .eq("stage", previous)
+          .eq("max_total", o.max_total)
+          .select("id")
+          .single();
+        if (error) throw error;
+        previous = update.stage ?? previous;
+      }
       setEditId(null);
       await refresh();
       setMessage("Commande n° " + o.id + " enregistrée.");
     } catch {
+      await data.refetch();
       setMessage("Modification impossible. Actualise la commande et réessaie.");
     } finally {
       setBusy(false);
     }
-  };
-  const advance = (o: Order) => {
-    const stage = stages[stages.indexOf(o.stage) + 1];
-    if (!stage) return;
-    const due = (days: number) => new Date(Date.now() + days * 86400000).toISOString();
-    return updateOrder(o, {
-      stage,
-      ...(o.stage === "devis"
-        ? { collection_due: due(1), cleaning_due: due(2), ready_due: due(3) }
-        : {}),
-    });
   };
   if (!session) return <AdminAccess onLogin={setSession} />;
   return (
@@ -442,7 +431,7 @@ function Admin() {
                             )}
                             <div className="order-actions">
                               <span className="fc-state">
-                                {stageNames[stages.indexOf(o.stage)]}
+                                {steps[progress(o.stage).index]?.label}
                               </span>
                               {o.stage === "devis" && (
                                 <button
@@ -453,13 +442,13 @@ function Admin() {
                                   {editId === o.id ? "Annuler" : "Modifier le devis"}
                                 </button>
                               )}
-                              {actions[stages.indexOf(o.stage)] && (
+                              {progress(o.stage).next.length > 0 && (
                                 <button
                                   className="button primary"
                                   disabled={busy || editId === o.id}
-                                  onClick={() => advance(o)}
+                                  onClick={() => updateOrder(o, "advance")}
                                 >
-                                  {actions[stages.indexOf(o.stage)]}
+                                  {steps[progress(o.stage).index]?.action}
                                 </button>
                               )}
                               <button
